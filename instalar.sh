@@ -150,19 +150,53 @@ fi
 
 # ------------------------------------------------------------ 4. Kolibri (opcional)
 titulo "4/5 Cursos — Kolibri com Khan Academy (opcional)"
+# O Kolibri ainda não suporta todas as versões do Python (ex.: 3.15 no Fedora 45).
+KOLIBRI_PY_MAX=14   # suporta até Python 3.14
+python_para_kolibri() {
+  local c
+  for c in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    "$c" -c "import sys, venv, ensurepip; sys.exit(not ((3, 10) <= sys.version_info[:2] <= (3, $KOLIBRI_PY_MAX)))" \
+      2>/dev/null && { command -v "$c"; return 0; }
+  done
+  return 1
+}
+
+if [ -x "$KOLIBRI_VENV/bin/kolibri" ] && ! "$KOLIBRI_VENV/bin/kolibri" --version >/dev/null 2>&1; then
+  aviso "A instalação anterior do Kolibri não funciona (versão do Python incompatível); vai ser refeita."
+  rm -rf "$KOLIBRI_VENV"
+  REFAZER_KOLIBRI=sim
+fi
+
 if [ -x "$KOLIBRI_VENV/bin/kolibri" ]; then
   ok "Kolibri já instalado ($("$KOLIBRI_VENV/bin/kolibri" --version 2>&1 | grep -o "version.*"))"
-elif perguntar "Instalar o Kolibri (~150 MB, cursos de Matemática e Ciências)?" n; then
-  if ! python3 -c 'import venv, ensurepip' 2>/dev/null; then
-    if [ "$GESTOR" = apt ]; then
+elif [ "${REFAZER_KOLIBRI:-}" = sim ] || perguntar "Instalar o Kolibri (~150 MB, cursos de Matemática e Ciências)?" n; then
+  PYK=$(python_para_kolibri || true)
+  if [ -z "$PYK" ]; then
+    echo "O Kolibri precisa de Python entre 3.10 e 3.$KOLIBRI_PY_MAX (o teu python3 é $(python3 -c 'import platform; print(platform.python_version())'))."
+    if [ "$GESTOR" = dnf ]; then
+      sudo dnf install -y "python3.$KOLIBRI_PY_MAX" || true
+    elif [ "$GESTOR" = apt ]; then
       PV=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
-      sudo apt-get install -y "python$PV-venv" || sudo apt-get install -y python3-venv
+      sudo apt-get install -y "python$PV-venv" || sudo apt-get install -y python3-venv || true
+    fi
+    PYK=$(python_para_kolibri || true)
+  fi
+  if [ -z "$PYK" ]; then
+    erro "Não encontrei um Python compatível com o Kolibri; os cursos ficam de fora (o resto funciona)."
+  else
+    echo "A usar $PYK ($("$PYK" -c 'import platform; print(platform.python_version())'))"
+    "$PYK" -m venv "$KOLIBRI_VENV"
+    "$KOLIBRI_VENV/bin/pip" install --upgrade --quiet pip
+    # versão mínima: evita que o pip escolha uma versão antiga e incompatível
+    if "$KOLIBRI_VENV/bin/pip" install --quiet "kolibri>=0.19" \
+       && "$KOLIBRI_VENV/bin/kolibri" --version >/dev/null 2>&1; then
+      ok "Kolibri $("$KOLIBRI_VENV/bin/kolibri" --version 2>&1 | grep -o "version.*")"
+    else
+      rm -rf "$KOLIBRI_VENV"
+      erro "A instalação do Kolibri falhou; os cursos ficam de fora (o resto funciona)."
     fi
   fi
-  python3 -m venv "$KOLIBRI_VENV"
-  "$KOLIBRI_VENV/bin/pip" install --upgrade --quiet pip
-  "$KOLIBRI_VENV/bin/pip" install --quiet kolibri
-  ok "Kolibri $("$KOLIBRI_VENV/bin/kolibri" --version 2>&1 | grep -o "version.*")"
 else
   echo "Ignorado (podes correr ./instalar.sh outra vez mais tarde)."
 fi
