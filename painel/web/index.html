@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nomada</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/comum.js"></script>
+</head>
+<body>
+<main>
+  <form class="pesquisa" id="form">
+    <input id="q" type="search" placeholder="Pesquisar em tudo: enciclopédias, livros, locais…" autocomplete="off" autofocus>
+    <button class="principal" type="submit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Pesquisar</span></button>
+  </form>
+  <div class="estado" id="estado"></div>
+
+  <div id="resultados" class="secao" hidden></div>
+
+  <div id="inicio">
+    <section class="secao">
+      <div class="grelha" id="atalhos"></div>
+    </section>
+    <section class="secao">
+      <h2>Enciclopédias e guias <small id="n-livros"></small></h2>
+      <div class="grelha" id="livros"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+cabecalho("/");
+let ESTADO = null;
+
+function cartao({ href, icone, titulo, texto, classe = "", alvo = "" }) {
+  return `<a class="cartao ${classe}" href="${href}" ${alvo ? 'target="_blank" rel="noopener"' : ""}>
+    <div class="icone">${icone}</div><h3>${esc(titulo)}</h3><p>${texto}</p></a>`;
+}
+
+async function carregarEstado() {
+  try { ESTADO = await api("/api/estado"); } catch { return; }
+  const e = ESTADO;
+  document.getElementById("estado").innerHTML = [
+    `<span class="pilula ${e.kiwix.ativo ? "ok" : "off"}">Enciclopédias</span>`,
+    `<span class="pilula ${e.mapas.length ? "ok" : "off"}">Mapa</span>`,
+    `<span class="pilula ${e.kolibri.ativo ? "ok" : "off"}">Cursos</span>`,
+    e.disco ? `<span class="pilula">${tamanho(e.disco.livre)} livres</span>` : "",
+  ].join("");
+
+  document.getElementById("atalhos").innerHTML = [
+    cartao({ href: "/mapa", icone: ICONES.mapa, titulo: "Mapa de Portugal",
+      texto: e.mapas.length ? `Offline, com pesquisa de ${e.locais.toLocaleString("pt-PT")} locais` : "Ainda não descarregado — <code>./descarregar.sh</code>",
+      classe: e.mapas.length ? "" : "inativo" }),
+    cartao({ href: "/biblioteca", icone: ICONES.pasta, titulo: "Biblioteca",
+      texto: e.biblioteca ? `${e.biblioteca} ficheiros (PDF, ebooks…)` : "Coloca PDFs e ebooks em <code>dados/biblioteca</code>",
+      classe: e.biblioteca ? "" : "inativo" }),
+    cartao({ href: e.kolibri.ativo ? urlServico(e.kolibri.porta) : "#", icone: ICONES.escola, titulo: "Cursos (Khan Academy)",
+      texto: e.kolibri.ativo ? "Matemática e Ciências, em português" : "Kolibri não está a correr",
+      classe: e.kolibri.ativo ? "" : "inativo", alvo: e.kolibri.ativo }),
+    cartao({ href: "/emergencia", icone: ICONES.cruz, titulo: "Guia de emergência",
+      texto: "Números úteis, água, kit de 72 horas", classe: "emergencia" }),
+  ].join("");
+
+  const livros = e.livros || [];
+  document.getElementById("n-livros").textContent = livros.length ? `${livros.length}` : "";
+  document.getElementById("livros").innerHTML = livros.length
+    ? livros.map(l => cartao({
+        href: urlServico(e.kiwix.porta, l.url), alvo: true,
+        icone: l.imagem ? `<img src="${urlServico(e.kiwix.porta, l.imagem)}" alt="">` : ICONES.livro,
+        titulo: l.titulo,
+        texto: `${esc(l.descricao)}<br><span class="etiqueta" style="margin:0">${esc(l.lingua)}</span> ${l.artigos ? `<span class="etiqueta">${l.artigos.toLocaleString("pt-PT")} ${l.artigos === 1 ? "artigo" : "artigos"}</span>` : ""}`,
+      })).join("")
+    : `<div class="vazio" style="grid-column:1/-1">${e.kiwix.ativo
+        ? "Ainda não tens enciclopédias. Corre <code>./descarregar.sh</code> no computador."
+        : "O servidor de enciclopédias (kiwix-serve) não está a correr. Usa <code>./nomada.sh iniciar</code>."}</div>`;
+}
+
+async function pesquisar(q) {
+  const caixa = document.getElementById("resultados");
+  const inicio = document.getElementById("inicio");
+  if (!q) { caixa.hidden = true; inicio.hidden = false; return; }
+  caixa.hidden = false; inicio.hidden = true;
+  caixa.innerHTML = `<p class="estado">A pesquisar…</p>`;
+  let r;
+  try { r = await api("/api/pesquisa?q=" + encodeURIComponent(q)); }
+  catch { caixa.innerHTML = `<div class="aviso">Erro na pesquisa.</div>`; return; }
+  const porta = ESTADO ? ESTADO.kiwix.porta : 8090;
+  const grupos = [];
+  for (const g of r.enciclopedia || []) {
+    grupos.push(`<div class="grupo"><h3>${esc(g.livro)} <span class="etiqueta">${esc(g.lingua)}</span></h3><ul>${
+      g.resultados.map(x => `<li><a href="${urlServico(porta, x.url)}" target="_blank" rel="noopener">${esc(x.titulo)}</a>${x.excerto ? `<div class="excerto">${esc(x.excerto)}</div>` : ""}</li>`).join("")
+    }</ul></div>`);
+  }
+  if (r.locais?.length) {
+    grupos.push(`<div class="grupo"><h3>Locais no mapa</h3><ul>${
+      r.locais.map(x => `<li><a href="/mapa#${x.lat.toFixed(5)},${x.lon.toFixed(5)},15,${encodeURIComponent(x.nome)}">${esc(x.nome)}</a><span class="etiqueta">${esc(x.categoria)}</span></li>`).join("")
+    }</ul></div>`);
+  }
+  if (r.biblioteca?.length) {
+    grupos.push(`<div class="grupo"><h3>Biblioteca</h3><ul>${
+      r.biblioteca.map(x => `<li><a href="${linkFicheiro(x.caminho)}" target="_blank" rel="noopener">${esc(x.nome)}</a>${x.excerto ? `<div class="excerto">${esc(x.excerto)}</div>` : ""}</li>`).join("")
+    }</ul></div>`);
+  }
+  caixa.innerHTML = grupos.length
+    ? `<div class="resultados">${grupos.join("")}</div>`
+    : `<div class="vazio">Sem resultados para «${esc(q)}».</div>`;
+}
+
+function linkFicheiro(caminho) {
+  if (caminho.toLowerCase().endsWith(".epub")) return "/leitor?livro=" + encodeURIComponent(caminho);
+  return "/ficheiro/" + caminho.split("/").map(encodeURIComponent).join("/");
+}
+
+document.getElementById("form").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const q = document.getElementById("q").value.trim();
+  history.replaceState(null, "", q ? "/?q=" + encodeURIComponent(q) : "/");
+  pesquisar(q);
+});
+
+carregarEstado().then(() => {
+  const q = new URLSearchParams(location.search).get("q");
+  if (q) { document.getElementById("q").value = q; pesquisar(q); }
+});
+</script>
+</body>
+</html>

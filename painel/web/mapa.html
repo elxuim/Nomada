@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa — Nomada</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+<script src="/static/comum.js"></script>
+<script src="/static/vendor/maplibre-gl.js"></script>
+<script src="/static/vendor/pmtiles.js"></script>
+<script src="/static/vendor/basemaps.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  #mapa { flex: 1; min-height: 0; }
+  .painel-pesquisa {
+    position: absolute; top: 10px; left: 10px; z-index: 5; width: min(360px, calc(100% - 70px));
+    background: var(--cartao); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: 0 2px 12px rgba(0,0,0,.15);
+  }
+  .painel-pesquisa form { display: flex; }
+  .painel-pesquisa input { flex: 1; min-width: 0; font: inherit; border: 0; padding: 11px 12px; background: transparent; color: var(--texto); }
+  .painel-pesquisa input:focus { outline: none; }
+  .painel-pesquisa button { border: 0; border-radius: 0 var(--raio) var(--raio) 0; }
+  #lista { max-height: 50vh; overflow: auto; border-top: 1px solid var(--linha); }
+  #lista:empty { display: none; }
+  #lista button { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--linha); border-radius: 0; padding: 9px 12px; background: transparent; }
+  #lista button:first-child { border-top: 0; }
+  #lista button:hover { background: var(--destaque-claro); }
+  #lista small { color: var(--suave); display: block; }
+  .zona { position: relative; flex: 1; display: flex; min-height: 0; }
+  .maplibregl-popup-content { color: #1f2328; }
+  .sem-mapa { margin: 32px auto; max-width: 560px; padding: 0 16px; }
+</style>
+</head>
+<body>
+<div class="zona">
+  <div class="painel-pesquisa" id="painel" hidden>
+    <form id="form">
+      <input id="q" type="search" placeholder="Localidade, farmácia, hospital…" autocomplete="off">
+      <button class="principal" type="submit" aria-label="Pesquisar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+    </form>
+    <div id="lista"></div>
+  </div>
+  <div id="mapa"></div>
+</div>
+<script>
+cabecalho("/mapa");
+
+(async function () {
+  const estado = await api("/api/estado").catch(() => null);
+  const ficheiro = estado?.mapas?.find(m => m.startsWith("portugal")) || estado?.mapas?.[0];
+  if (!ficheiro) {
+    document.querySelector(".zona").innerHTML = `<div class="sem-mapa"><div class="vazio">
+      Ainda não há mapa. No computador onde corre o Nomada, executa <code>./descarregar.sh</code> e escolhe o mapa de Portugal.</div></div>`;
+    return;
+  }
+  document.getElementById("painel").hidden = false;
+
+  const protocolo = new pmtiles.Protocol();
+  maplibregl.addProtocol("pmtiles", protocolo.tile);
+  const escuro = matchMedia("(prefers-color-scheme: dark)").matches;
+  const sabor = escuro ? "dark" : "light";
+
+  const mapa = new maplibregl.Map({
+    container: "mapa",
+    center: [-8.2, 39.6],
+    zoom: 6,
+    maxZoom: 19,
+    hash: false,
+    attributionControl: { compact: true },
+    style: {
+      version: 8,
+      glyphs: location.origin + "/static/vendor/fonts/{fontstack}/{range}.pbf",
+      sprite: location.origin + "/static/vendor/sprites/v4/" + sabor,
+      sources: {
+        protomaps: {
+          type: "vector",
+          url: "pmtiles://" + location.origin + "/mapas/" + encodeURIComponent(ficheiro),
+          attribution: '© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a> · Protomaps',
+        },
+      },
+      layers: basemaps.layers("protomaps", basemaps.namedFlavor(sabor), { lang: "pt" }),
+    },
+  });
+  mapa.addControl(new maplibregl.NavigationControl(), "top-right");
+  mapa.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+  if (window.isSecureContext && navigator.geolocation) {
+    mapa.addControl(new maplibregl.GeolocateControl({ trackUserLocation: true }), "top-right");
+  }
+
+  let marcador = null;
+  function mostrar(lat, lon, nome, zoom = 15) {
+    if (marcador) marcador.remove();
+    marcador = new maplibregl.Marker({ color: "#c0392b" }).setLngLat([lon, lat]);
+    if (nome) marcador.setPopup(new maplibregl.Popup({ offset: 28, closeButton: false, focusAfterOpen: false }).setText(nome));
+    marcador.addTo(mapa);
+    if (nome) marcador.togglePopup();
+    mapa.flyTo({ center: [lon, lat], zoom, speed: 1.6 });
+  }
+
+  // #lat,lon,zoom,nome (vindo da pesquisa do início)
+  function lerHash() {
+    const p = decodeURIComponent(location.hash.slice(1)).split(",");
+    if (p.length >= 2 && !isNaN(+p[0]) && !isNaN(+p[1])) {
+      mostrar(+p[0], +p[1], p.slice(3).join(","), +(p[2] || 15));
+    }
+  }
+  mapa.on("load", lerHash);
+  addEventListener("hashchange", lerHash);
+
+  const lista = document.getElementById("lista");
+  document.getElementById("form").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const q = document.getElementById("q").value.trim();
+    if (!q) { lista.innerHTML = ""; return; }
+    const c = mapa.getCenter();
+    const perto = mapa.getZoom() >= 9 ? `&lon=${c.lng}&lat=${c.lat}` : "";
+    const r = await api(`/api/locais?q=${encodeURIComponent(q)}${perto}`).catch(() => []);
+    lista.innerHTML = r.length
+      ? r.map((x, i) => `<button data-i="${i}">${esc(x.nome)}<small>${esc(x.categoria)}</small></button>`).join("")
+      : `<div style="padding:10px 12px;color:var(--suave)">Sem resultados${estado.locais ? "" : " (índice de locais em falta)"}.</div>`;
+    lista.onclick = e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const x = r[+b.dataset.i];
+      mostrar(x.lat, x.lon, `${x.nome} — ${x.categoria}`, x.categoria === "Cidade" ? 12 : 16);
+      if (innerWidth < 600) lista.innerHTML = "";
+    };
+  });
+})();
+</script>
+</body>
+</html>

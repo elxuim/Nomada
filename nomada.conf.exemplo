@@ -1,0 +1,16 @@
+# Configuração do Nomada.
+# Copia este ficheiro para "nomada.conf" e altera o que quiseres.
+
+# Onde ficam os conteúdos (enciclopédias, mapa, biblioteca, cursos).
+# Útil para usar um disco externo, ex.: DADOS=/media/$USER/DiscoExterno/nomada
+DADOS="$RAIZ/dados"
+
+# Portas
+PORTA=8080              # painel
+KIWIX_PORTA=8090        # enciclopédias
+KOLIBRI_PORTA=8091      # cursos
+KOLIBRI_ZIP_PORTA=8092  # cursos (conteúdos interativos)
+
+# "sim": outros aparelhos da rede de casa podem aceder (telemóveis, tablets).
+# "nao": só este computador.
+REDE_LOCAL=sim

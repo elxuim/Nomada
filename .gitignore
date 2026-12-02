@@ -1,0 +1,8 @@
+# conteúdos descarregados e ficheiros locais
+/dados/
+/bin/
+/.kolibri/
+/painel/web/vendor/
+/nomada.conf
+__pycache__/
+*.pyc

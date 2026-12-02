@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leitor — Nomada</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/comum.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  .barra { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--linha); background: var(--cartao); }
+  .barra select { flex: 1; min-width: 0; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--linha); background: var(--cartao); color: var(--texto); }
+  .barra button { padding: 8px 12px; }
+  #titulo { font-weight: 600; padding: 10px 16px 0; overflow-wrap: anywhere; }
+  iframe { flex: 1; border: 0; width: 100%; background: var(--fundo); }
+</style>
+</head>
+<body>
+<div id="titulo"></div>
+<div class="barra">
+  <button id="ant" aria-label="Capítulo anterior">‹</button>
+  <select id="cap"></select>
+  <button id="seg" aria-label="Capítulo seguinte">›</button>
+  <a class="botao" id="desc" title="Descarregar">⤓</a>
+</div>
+<iframe id="pagina" title="Conteúdo do livro"></iframe>
+<script>
+cabecalho("/biblioteca");
+const livro = new URLSearchParams(location.search).get("livro") || "";
+const chave = "nomada-leitor:" + livro;
+const sel = document.getElementById("cap");
+const frame = document.getElementById("pagina");
+const enc = livro.split("/").map(encodeURIComponent).join("/");
+document.getElementById("desc").href = "/ficheiro/" + enc + "?descarregar=1";
+let caps = [];
+
+function ir(i) {
+  i = Math.max(0, Math.min(caps.length - 1, i));
+  sel.value = i;
+  frame.src = "/epub/" + enc + "::" + caps[i].split("/").map(encodeURIComponent).join("/");
+  try { localStorage.setItem(chave, i); } catch {}
+}
+
+api("/api/epub?caminho=" + encodeURIComponent(livro)).then(info => {
+  document.title = info.titulo + " — Nomada";
+  document.getElementById("titulo").textContent = info.titulo;
+  caps = info.capitulos;
+  sel.innerHTML = caps.map((c, i) => `<option value="${i}">${i + 1}. ${esc((info.nomes || [])[i] || c.split("/").pop())}</option>`).join("");
+  let i = 0;
+  try { i = +(localStorage.getItem(chave) || 0); } catch {}
+  ir(i);
+}).catch(() => {
+  document.getElementById("titulo").textContent = "Não foi possível abrir este livro.";
+});
+
+sel.onchange = () => ir(+sel.value);
+document.getElementById("ant").onclick = () => ir(+sel.value - 1);
+document.getElementById("seg").onclick = () => ir(+sel.value + 1);
+addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft") ir(+sel.value - 1);
+  if (e.key === "ArrowRight") ir(+sel.value + 1);
+});
+</script>
+</body>
+</html>

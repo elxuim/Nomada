@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biblioteca — Nomada</title>
+<link rel="stylesheet" href="/static/estilo.css">
+<script src="/static/comum.js"></script>
+</head>
+<body>
+<main>
+  <form class="pesquisa" id="form">
+    <input id="q" type="search" placeholder="Pesquisar nos títulos e no texto dos documentos…" autocomplete="off">
+    <button class="principal" type="submit"><span>Pesquisar</span></button>
+  </form>
+  <div class="migalhas" id="migalhas"></div>
+  <div id="conteudo"></div>
+</main>
+<script>
+cabecalho("/biblioteca");
+
+const LEGIVEIS = ["pdf", "txt", "md", "html", "htm", "jpg", "jpeg", "png", "gif", "webp", "svg", "mp3", "ogg", "mp4", "webm"];
+
+function link(caminho) {
+  const ext = caminho.split(".").pop().toLowerCase();
+  const enc = caminho.split("/").map(encodeURIComponent).join("/");
+  if (ext === "epub") return { href: "/leitor?livro=" + encodeURIComponent(caminho), novo: false };
+  if (LEGIVEIS.includes(ext)) return { href: "/ficheiro/" + enc, novo: true };
+  return { href: "/ficheiro/" + enc + "?descarregar=1", novo: false };
+}
+
+function linhaFicheiro(f, extra = "") {
+  const l = link(f.caminho);
+  const tipo = (f.tipo || f.nome.split(".").pop() || "?").slice(0, 4);
+  return `<a href="${l.href}" ${l.novo ? 'target="_blank" rel="noopener"' : ""}>
+    <span class="tipo">${esc(tipo)}</span><span class="nome">${esc(f.nome)}${extra}</span>
+    <span class="tam">${f.tamanho != null ? tamanho(f.tamanho) : ""}</span></a>`;
+}
+
+async function abrir(pasta) {
+  const conteudo = document.getElementById("conteudo");
+  let r;
+  try { r = await api("/api/biblioteca?pasta=" + encodeURIComponent(pasta)); }
+  catch { conteudo.innerHTML = `<div class="aviso">Pasta não encontrada.</div>`; return; }
+  const partes = r.pasta ? r.pasta.split("/") : [];
+  document.getElementById("migalhas").innerHTML =
+    `<a href="#">Biblioteca</a>` + partes.map((p, i) =>
+      ` / <a href="#${encodeURIComponent(partes.slice(0, i + 1).join("/"))}">${esc(p)}</a>`).join("");
+  if (!r.pastas.length && !r.ficheiros.length) {
+    conteudo.innerHTML = `<div class="vazio">Pasta vazia.<br><br>
+      Copia PDFs, EPUBs e outros documentos para a pasta <code>dados/biblioteca</code> do Nomada
+      (podes criar subpastas, ex.: <code>Medicina</code>, <code>Receitas</code>).<br>
+      Depois corre <code>./nomada.sh indexar</code> para poderes pesquisar dentro dos textos.</div>`;
+    return;
+  }
+  conteudo.innerHTML = `<div class="lista">${
+    r.pastas.map(p => `<a href="#${encodeURIComponent(p.caminho)}"><span class="tipo">${ICONES.pasta}</span><span class="nome">${esc(p.nome)}</span></a>`).join("") +
+    r.ficheiros.map(f => linhaFicheiro(f)).join("")
+  }</div>`;
+}
+
+async function pesquisar(q) {
+  const conteudo = document.getElementById("conteudo");
+  const r = await api("/api/pesquisa?q=" + encodeURIComponent(q)).catch(() => null);
+  const lista = r?.biblioteca || [];
+  document.getElementById("migalhas").innerHTML = `<a href="#">Biblioteca</a> / pesquisa «${esc(q)}»`;
+  conteudo.innerHTML = lista.length
+    ? `<div class="lista">${lista.map(f => linhaFicheiro(f, f.excerto ? `<div class="excerto" style="color:var(--suave);font-size:.85rem">${esc(f.excerto)}</div>` : "")).join("")}</div>`
+    : `<div class="vazio">Sem resultados.</div>`;
+}
+
+document.getElementById("form").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const q = document.getElementById("q").value.trim();
+  if (q) pesquisar(q); else abrir(decodeURIComponent(location.hash.slice(1)));
+});
+addEventListener("hashchange", () => abrir(decodeURIComponent(location.hash.slice(1))));
+abrir(decodeURIComponent(location.hash.slice(1)));
+</script>
+</body>
+</html>
